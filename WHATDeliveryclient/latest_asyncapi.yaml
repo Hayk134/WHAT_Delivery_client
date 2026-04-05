@@ -1,0 +1,555 @@
+﻿asyncapi: 2.6.0
+info:
+  title: Delivery Aggregator Realtime API
+  version: 0.6.0
+  description: |
+    Realtime WebSocket contract for frontend applications.
+
+    Clients connect with a bearer token or with `access_token` in the query string.
+    Server pushes events only; client-to-server traffic is limited to optional `ping` text frames.
+    When client sends plain text `ping`, server replies with plain text `pong`.
+defaultContentType: application/json
+servers:
+  local:
+    url: 100.73.27.125:8989
+    protocol: ws
+    description: Local development server
+  localSecure:
+    url: 100.73.27.125:8989
+    protocol: wss
+    description: Local development server over TLS if a reverse proxy is used
+channels:
+  orders/{orderId}:
+    description: |
+      Order realtime stream.
+
+      Access rules:
+      - CUSTOMER: only own order
+      - COURIER: only assigned order
+      - MERCHANT_ADMIN: orders of own organization
+      - MODERATOR: any order
+
+      Status updates may include `deliveryConfirmationDeadlineAt` and `customerConfirmedAt`.
+    parameters:
+      orderId:
+        description: Numeric order id
+        schema:
+          type: integer
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            access_token:
+              type: string
+    subscribe:
+      summary: Frontend receives order updates from server
+      message:
+        oneOf:
+          - $ref: '#/components/messages/OrderStatusUpdatedMessage'
+          - $ref: '#/components/messages/CourierLocationMessage'
+          - $ref: '#/components/messages/GenericOrderMessage'
+
+  order-chats/{chatId}:
+    description: |
+      Order chat realtime stream between customer and assigned courier.
+
+      Access rules:
+      - CUSTOMER: only own order chat
+      - COURIER: only assigned courier order chat
+      - MODERATOR: any order chat
+      - MERCHANT_ADMIN: no access
+    parameters:
+      chatId:
+        description: Numeric order chat id
+        schema:
+          type: integer
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            access_token:
+              type: string
+    subscribe:
+      summary: Frontend receives order chat events from server
+      message:
+        oneOf:
+          - $ref: '#/components/messages/OrderChatMessageCreatedMessage'
+          - $ref: '#/components/messages/OrderChatStatusUpdatedMessage'
+
+  support/chats/{chatId}:
+    description: |
+      Support chat realtime stream.
+
+      Access rules:
+      - CUSTOMER: only own chat
+      - MODERATOR: any support chat
+      - COURIER/MERCHANT_ADMIN: no access
+    parameters:
+      chatId:
+        description: Numeric support chat id
+        schema:
+          type: integer
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            access_token:
+              type: string
+    subscribe:
+      summary: Frontend receives support chat events from server
+      message:
+        oneOf:
+          - $ref: '#/components/messages/SupportMessageCreatedMessage'
+          - $ref: '#/components/messages/SupportChatStatusUpdatedMessage'
+
+  courier/offers:
+    description: |
+      Courier personal realtime stream for legacy offers and assignment updates.
+
+      Access rules:
+      - COURIER: only own stream
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            access_token:
+              type: string
+    subscribe:
+      summary: Frontend receives courier offer updates from server
+      message:
+        oneOf:
+          - $ref: '#/components/messages/CourierOfferCreatedMessage'
+          - $ref: '#/components/messages/CourierOfferUpdatedMessage'
+          - $ref: '#/components/messages/CourierOrderAssignedMessage'
+          - $ref: '#/components/messages/CourierOrderCancelledMessage'
+
+  merchant/branches/{branchId}/inventory:
+    description: |
+      Merchant realtime stream for branch stock changes.
+
+      Access rules:
+      - MERCHANT_ADMIN: only own organization branches
+    parameters:
+      branchId:
+        description: Numeric branch id
+        schema:
+          type: integer
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            access_token:
+              type: string
+    subscribe:
+      summary: Frontend receives branch inventory updates from server
+      message:
+        oneOf:
+          - $ref: '#/components/messages/InventoryReceiptMessage'
+          - $ref: '#/components/messages/InventoryReservationCreatedMessage'
+          - $ref: '#/components/messages/InventoryReservationReleasedMessage'
+          - $ref: '#/components/messages/InventoryWriteOffMessage'
+components:
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [AWAITING_STORE_CONFIRMATION, ASSEMBLING, READY_FOR_PICKUP, COURIER_ASSIGNED, PICKED_UP, ON_THE_WAY, AWAITING_CUSTOMER_CONFIRMATION, DELIVERED, CANCELLED, FAILED]
+    ChatStatus:
+      type: string
+      enum: [OPEN, CLOSED]
+    InventoryMovementType:
+      type: string
+      enum: [RECEIPT, RESERVATION_CREATED, RESERVATION_RELEASED, WRITE_OFF, MANUAL_ADJUSTMENT]
+    AccountRole:
+      type: string
+      enum: [CUSTOMER, COURIER, MERCHANT_ADMIN, MODERATOR]
+    MeasureUnit:
+      type: string
+      enum: [PIECE, KILOGRAM]
+    BranchStockResponse:
+      type: object
+      required: [branchId, productId, productName, measure, availableQuantity, reservedQuantity, onHandQuantity]
+      properties:
+        branchId:
+          type: integer
+        productId:
+          type: integer
+        productName:
+          type: string
+        measure:
+          $ref: '#/components/schemas/MeasureUnit'
+        availableQuantity:
+          type: number
+          format: double
+        reservedQuantity:
+          type: number
+          format: double
+        onHandQuantity:
+          type: number
+          format: double
+    InventoryMovementResponse:
+      type: object
+      required: [id, branchId, productId, productName, measure, movementType, deltaAvailableQuantity, deltaReservedQuantity, availableAfterQuantity, reservedAfterQuantity, onHandAfterQuantity, createdAt]
+      properties:
+        id:
+          type: integer
+        branchId:
+          type: integer
+        productId:
+          type: integer
+        productName:
+          type: string
+        measure:
+          $ref: '#/components/schemas/MeasureUnit'
+        orderId:
+          type: integer
+          nullable: true
+        receiptId:
+          type: integer
+          nullable: true
+        actorAccountId:
+          type: integer
+          nullable: true
+        movementType:
+          $ref: '#/components/schemas/InventoryMovementType'
+        deltaAvailableQuantity:
+          type: number
+          format: double
+        deltaReservedQuantity:
+          type: number
+          format: double
+        availableAfterQuantity:
+          type: number
+          format: double
+        reservedAfterQuantity:
+          type: number
+          format: double
+        onHandAfterQuantity:
+          type: number
+          format: double
+        note:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    SupportMessageResponse:
+      type: object
+      required: [id, chatId, senderAccountId, senderRole, text, createdAt]
+      properties:
+        id:
+          type: integer
+        chatId:
+          type: integer
+        senderAccountId:
+          type: integer
+        senderRole:
+          $ref: '#/components/schemas/AccountRole'
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    OrderChatMessageResponse:
+      type: object
+      required: [id, chatId, senderAccountId, senderRole, text, createdAt]
+      properties:
+        id:
+          type: integer
+        chatId:
+          type: integer
+        senderAccountId:
+          type: integer
+        senderRole:
+          $ref: '#/components/schemas/AccountRole'
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    OrderRealtimeEvent:
+      type: object
+      required: [type, orderId, createdAt]
+      properties:
+        type:
+          type: string
+        orderId:
+          type: integer
+        status:
+          allOf:
+            - $ref: '#/components/schemas/OrderStatus'
+          nullable: true
+        courierLatitude:
+          type: number
+          format: double
+          nullable: true
+        courierLongitude:
+          type: number
+          format: double
+          nullable: true
+        deliveryConfirmationDeadlineAt:
+          type: string
+          format: date-time
+          nullable: true
+        customerConfirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        message:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    OrderChatRealtimeEvent:
+      type: object
+      required: [type, chatId, createdAt]
+      properties:
+        type:
+          type: string
+        chatId:
+          type: integer
+        status:
+          allOf:
+            - $ref: '#/components/schemas/ChatStatus'
+          nullable: true
+        message:
+          allOf:
+            - $ref: '#/components/schemas/OrderChatMessageResponse'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    SupportChatRealtimeEvent:
+      type: object
+      required: [type, chatId, createdAt]
+      properties:
+        type:
+          type: string
+        chatId:
+          type: integer
+        status:
+          allOf:
+            - $ref: '#/components/schemas/ChatStatus'
+          nullable: true
+        message:
+          allOf:
+            - $ref: '#/components/schemas/SupportMessageResponse'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    CourierOfferRealtimeEvent:
+      type: object
+      required: [type, courierAccountId, createdAt]
+      properties:
+        type:
+          type: string
+        courierAccountId:
+          type: integer
+        offer:
+          type: object
+          nullable: true
+        order:
+          type: object
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    InventoryRealtimeEvent:
+      type: object
+      required: [type, branchId, productId, stock, createdAt]
+      properties:
+        type:
+          type: string
+        branchId:
+          type: integer
+        productId:
+          type: integer
+        stock:
+          $ref: '#/components/schemas/BranchStockResponse'
+        movement:
+          allOf:
+            - $ref: '#/components/schemas/InventoryMovementResponse'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+  messages:
+    OrderStatusUpdatedMessage:
+      name: OrderStatusUpdatedMessage
+      title: Order status updated
+      payload:
+        $ref: '#/components/schemas/OrderRealtimeEvent'
+      examples:
+        - payload:
+            type: ORDER_STATUS_UPDATED
+            orderId: 42
+            status: READY_FOR_PICKUP
+            message: Merchant marked order ready
+            createdAt: '2026-04-04T13:12:00Z'
+        - payload:
+            type: ORDER_STATUS_UPDATED
+            orderId: 42
+            status: AWAITING_CUSTOMER_CONFIRMATION
+            deliveryConfirmationDeadlineAt: '2026-04-04T13:20:30Z'
+            message: Courier marked order as delivered, waiting for customer confirmation
+            createdAt: '2026-04-04T13:20:00Z'
+    CourierLocationMessage:
+      name: CourierLocationMessage
+      title: Courier location updated
+      payload:
+        $ref: '#/components/schemas/OrderRealtimeEvent'
+      examples:
+        - payload:
+            type: COURIER_LOCATION
+            orderId: 42
+            courierLatitude: 47.225
+            courierLongitude: 39.721
+            createdAt: '2026-04-04T13:15:00Z'
+    GenericOrderMessage:
+      name: GenericOrderMessage
+      title: Generic order event
+      payload:
+        $ref: '#/components/schemas/OrderRealtimeEvent'
+    OrderChatMessageCreatedMessage:
+      name: OrderChatMessageCreatedMessage
+      title: Order chat message created
+      payload:
+        $ref: '#/components/schemas/OrderChatRealtimeEvent'
+      examples:
+        - payload:
+            type: MESSAGE_CREATED
+            chatId: 12
+            message:
+              id: 44
+              chatId: 12
+              senderAccountId: 19
+              senderRole: COURIER
+              text: Я уже у подъезда
+              createdAt: '2026-04-04T13:20:00Z'
+            createdAt: '2026-04-04T13:20:00Z'
+    OrderChatStatusUpdatedMessage:
+      name: OrderChatStatusUpdatedMessage
+      title: Order chat status updated
+      payload:
+        $ref: '#/components/schemas/OrderChatRealtimeEvent'
+      examples:
+        - payload:
+            type: CHAT_STATUS_UPDATED
+            chatId: 12
+            status: CLOSED
+            createdAt: '2026-04-04T13:25:00Z'
+    SupportMessageCreatedMessage:
+      name: SupportMessageCreatedMessage
+      title: Support message created
+      payload:
+        $ref: '#/components/schemas/SupportChatRealtimeEvent'
+      examples:
+        - payload:
+            type: MESSAGE_CREATED
+            chatId: 7
+            message:
+              id: 19
+              chatId: 7
+              senderAccountId: 3
+              senderRole: MODERATOR
+              text: Мы уже проверяем ситуацию
+              createdAt: '2026-04-04T13:20:00Z'
+            createdAt: '2026-04-04T13:20:00Z'
+    SupportChatStatusUpdatedMessage:
+      name: SupportChatStatusUpdatedMessage
+      title: Support chat status updated
+      payload:
+        $ref: '#/components/schemas/SupportChatRealtimeEvent'
+      examples:
+        - payload:
+            type: CHAT_STATUS_UPDATED
+            chatId: 7
+            status: CLOSED
+            createdAt: '2026-04-04T13:25:00Z'
+    CourierOfferCreatedMessage:
+      name: CourierOfferCreatedMessage
+      title: Courier offer created
+      payload:
+        $ref: '#/components/schemas/CourierOfferRealtimeEvent'
+      examples:
+        - payload:
+            type: OFFER_CREATED
+            courierAccountId: 11
+            offer:
+              id: 15
+              orderId: 42
+              courierAccountId: 11
+              status: PENDING
+              distanceKm: 1.8
+              createdAt: '2026-04-04T13:10:00Z'
+            createdAt: '2026-04-04T13:10:00Z'
+    CourierOfferUpdatedMessage:
+      name: CourierOfferUpdatedMessage
+      title: Courier offer updated
+      payload:
+        $ref: '#/components/schemas/CourierOfferRealtimeEvent'
+    CourierOrderAssignedMessage:
+      name: CourierOrderAssignedMessage
+      title: Courier order assigned
+      payload:
+        $ref: '#/components/schemas/CourierOfferRealtimeEvent'
+    CourierOrderCancelledMessage:
+      name: CourierOrderCancelledMessage
+      title: Courier order cancelled
+      payload:
+        $ref: '#/components/schemas/CourierOfferRealtimeEvent'
+    InventoryReceiptMessage:
+      name: InventoryReceiptMessage
+      title: Stock receipt registered
+      payload:
+        $ref: '#/components/schemas/InventoryRealtimeEvent'
+      examples:
+        - payload:
+            type: RECEIPT
+            branchId: 3
+            productId: 8
+            stock:
+              branchId: 3
+              productId: 8
+              productName: Молоко 3.2%
+              measure: PIECE
+              availableQuantity: 120.0
+              reservedQuantity: 0.0
+              onHandQuantity: 120.0
+            movement:
+              id: 91
+              branchId: 3
+              productId: 8
+              productName: Молоко 3.2%
+              measure: PIECE
+              receiptId: 14
+              movementType: RECEIPT
+              deltaAvailableQuantity: 20.0
+              deltaReservedQuantity: 0.0
+              availableAfterQuantity: 120.0
+              reservedAfterQuantity: 0.0
+              onHandAfterQuantity: 120.0
+              note: Stock receipt created
+              createdAt: '2026-04-04T13:05:00Z'
+            createdAt: '2026-04-04T13:05:00Z'
+    InventoryReservationCreatedMessage:
+      name: InventoryReservationCreatedMessage
+      title: Stock reserved for order
+      payload:
+        $ref: '#/components/schemas/InventoryRealtimeEvent'
+    InventoryReservationReleasedMessage:
+      name: InventoryReservationReleasedMessage
+      title: Stock reservation released
+      payload:
+        $ref: '#/components/schemas/InventoryRealtimeEvent'
+    InventoryWriteOffMessage:
+      name: InventoryWriteOffMessage
+      title: Reserved stock written off
+      payload:
+        $ref: '#/components/schemas/InventoryRealtimeEvent'
